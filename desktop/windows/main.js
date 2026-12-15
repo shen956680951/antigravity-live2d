@@ -14,8 +14,26 @@ const path = require('node:path')
 // 优化 Windows 透明窗口渲染稳定性
 app.commandLine.appendSwitch('disable-gpu-sandbox')
 
+// 单实例锁：防止用户在 Windows / macOS 上重复双击启动多个桌宠冲突
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (collapsed) {
+      expand()
+    } else if (win && !win.isDestroyed()) {
+      win.showInactive()
+      win.setAlwaysOnTop(true, 'screen-saver')
+    }
+  })
+}
+
 process.on('uncaughtException', (err) => {
   console.error('[Desktop] 主进程未捕获异常:', err)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[Desktop] 未处理的 Promise 异常:', reason)
 })
 
 function safeSetWindowPos(targetWin, x, y) {
@@ -559,6 +577,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => app.quit())
 app.on('before-quit', () => {
+  clearInterval(cursorFeed)
   clearInterval(pollTimer)
   clearInterval(dragTimer)
   if (embeddedServer && typeof embeddedServer.close === 'function') {

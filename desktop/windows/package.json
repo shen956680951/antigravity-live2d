@@ -1,7 +1,7 @@
 {
   "name": "antigravity-whale-girl-pet",
   "productName": "Antigravity 鲸鱼娘桌宠",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Antigravity 鲸鱼娘桌宠：基于 Live2D Cubism 的桌面伴侣助手",
   "main": "main.js",
   "author": "Andersen216",
@@ -21,6 +21,7 @@
   "build": {
     "appId": "com.google.antigravity.whalegirlpet",
     "productName": "Antigravity 鲸鱼娘桌宠",
+    "afterPack": "scripts/after-pack.js",
     "directories": {
       "output": "../../dist/installers"
     },
@@ -31,7 +32,7 @@
       "lib/**",
       "assets/**",
       "config.json",
-      "build/**"
+      "build/icon.png"
     ],
     "win": {
       "icon": "build/icon.png",
@@ -65,16 +66,26 @@
     },
     "dmg": {
       "title": "Antigravity 鲸鱼娘桌宠 安装",
+      "window": {
+        "width": 540,
+        "height": 400
+      },
       "contents": [
         {
-          "x": 130,
-          "y": 220
+          "x": 140,
+          "y": 175
         },
         {
-          "x": 410,
-          "y": 220,
+          "x": 400,
+          "y": 175,
           "type": "link",
           "path": "/Applications"
+        },
+        {
+          "x": 270,
+          "y": 325,
+          "type": "file",
+          "path": "build/打不开请双击我.command"
         }
       ]
     }
