@@ -14,6 +14,23 @@ const path = require('node:path')
 // 优化 Windows 透明窗口渲染稳定性
 app.commandLine.appendSwitch('disable-gpu-sandbox')
 
+// 置顶层级控制：
+// 使用 'floating'（而非极高优先级的 'screen-saver'），确保桌宠始终悬浮在所有常规应用程序之上，
+// 同时允许系统级输入法（IME）候选词窗口、系统右键弹出菜单正常渲染在桌宠和对话输入框的上层，不遮挡打字选词！
+function applyPetAlwaysOnTop(targetWin) {
+  if (!targetWin || targetWin.isDestroyed()) return
+  try {
+    targetWin.setAlwaysOnTop(true, 'floating')
+    if (process.platform === 'darwin' && typeof targetWin.setVisibleOnAllWorkspaces === 'function') {
+      targetWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    }
+  } catch (err) {
+    try {
+      targetWin.setAlwaysOnTop(true)
+    } catch (_) {}
+  }
+}
+
 // 单实例锁：防止用户在 Windows / macOS 上重复双击启动多个桌宠冲突
 const gotTheLock = app.requestSingleInstanceLock()
 if (!gotTheLock) {
@@ -24,7 +41,7 @@ if (!gotTheLock) {
       expand()
     } else if (win && !win.isDestroyed()) {
       win.showInactive()
-      win.setAlwaysOnTop(true, 'screen-saver')
+      applyPetAlwaysOnTop(win)
     }
   })
 }
@@ -211,7 +228,7 @@ function createMain() {
       backgroundThrottling: false
     }
   })
-  win.setAlwaysOnTop(true, 'screen-saver')
+  applyPetAlwaysOnTop(win)
   win.setIgnoreMouseEvents(true, { forward: true })
   win.setMenuBarVisibility(false)
 
@@ -235,7 +252,7 @@ function createMain() {
     failCount = 0
     if (!win.isVisible()) {
       win.showInactive()
-      win.setAlwaysOnTop(true, 'screen-saver')
+      applyPetAlwaysOnTop(win)
     }
     win.webContents.executeJavaScript('window.DSHPet && DSHPet.setLowPower && DSHPet.setLowPower(' + lowPower + ')').catch(() => {})
     setTimeout(() => win.webContents.executeJavaScript('window.DSHPet && DSHPet.setHidden && DSHPet.setHidden(false)').catch(() => {}), 1000)
@@ -357,7 +374,7 @@ function createMain() {
 
   win.once('ready-to-show', () => {
     win.showInactive()
-    win.setAlwaysOnTop(true, 'screen-saver')
+    applyPetAlwaysOnTop(win)
   })
 }
 
@@ -461,7 +478,7 @@ function createBall() {
     alwaysOnTop: true,
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.js') }
   })
-  ballWin.setAlwaysOnTop(true, 'screen-saver')
+  applyPetAlwaysOnTop(ballWin)
   ballWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(ballHTML()))
   ballWin.webContents.on('did-finish-load', () => {
     ballWin.webContents.executeJavaScript(`
@@ -505,7 +522,7 @@ function collapse() {
   if (!ballWin) createBall()
   safeSetWindowPos(ballWin, onLeft ? wa.x + 4 : wa.x + wa.width - BALL - 4, Math.round(wy + WIN_H / 2 - BALL / 2))
   ballWin.showInactive()
-  ballWin.setAlwaysOnTop(true, 'screen-saver')
+  applyPetAlwaysOnTop(ballWin)
   win.hide()
   ballDrag = [ballWin.getPosition()[0], ballWin.getPosition()[1]]
   setTimeout(snapBall, 30)
@@ -520,7 +537,7 @@ function expand() {
   }
   if (win) {
     win.showInactive()
-    win.setAlwaysOnTop(true, 'screen-saver')
+    applyPetAlwaysOnTop(win)
     win.webContents.executeJavaScript('window.DSHPet && DSHPet.setHidden && DSHPet.setHidden(false)').catch(() => {})
   }
 }

@@ -288,6 +288,112 @@ async function runTests() {
   }
   console.log('  ✓ API 模式与 Google 登录模式完全隔离，保存后准确走 API 模式请求验证通过！')
 
+  // 13. 测试报错兜底不污染上下文（防止大模型复读 401/403）及旧报错自动清洗
+  console.log('测试 13: 401/403 报错兜底不污染对话历史上下文及旧报错清洗验证...')
+  adapter.newSession()
+  globalThis.fetch = async () => new Response('Unauthorized', { status: 401 })
+  try {
+    await adapter.ask('测试错误Key提问')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+  const msgsAfter401 = adapter.messages.filter(m => m.role !== 'system')
+  if (msgsAfter401.length !== 0) {
+    throw new Error('401 报错兜底消息不应写入活跃对话上下文，实际残留: ' + JSON.stringify(msgsAfter401))
+  }
+  // 模拟旧版本已污染的历史记录被 purgeErrorNotices 清洗
+  adapter.messages.push(
+    { role: 'user', content: '你好呀' },
+    { role: 'assistant', content: '（主人，小胖次使用您配置的 API Key 请求【deepseek-chat】时鉴权未通过 [401/403] 哦~ 请检查！）\n\n本地模拟回复' },
+    { role: 'user', content: '正常聊天' },
+    { role: 'assistant', content: '小胖次正常回答主人啦！' }
+  )
+  adapter.purgeErrorNotices()
+  const cleanedMsgs = adapter.messages.filter(m => m.role !== 'system')
+  if (cleanedMsgs.length !== 2 || cleanedMsgs[0].content !== '正常聊天') {
+    throw new Error('purgeErrorNotices 未正确剔除旧版污染轮次: ' + JSON.stringify(cleanedMsgs))
+  }
+  console.log('  ✓ 401/403 报错上下文零污染与历史污染自动净化验证通过！')
+
+  // 14. 测试三大 API 平台（Gemini / DeepSeek / OpenAI）联网开关协议自动识别与差异化请求体
+  console.log('测试 14: Gemini / DeepSeek / OpenAI 三大平台联网请求体智能分发验证...')
+  // 14a. Gemini 联网请求体
+  const geminiReq = adapter.buildProviderRequest('https://generativelanguage.googleapis.com', 'gemini-3.5-flash-lite', true)
+  if (geminiReq.provider !== 'gemini' || !geminiReq.reqBody.tools || !geminiReq.reqBody.tools[0].googleSearch) {
+    throw new Error('Gemini 联网请求体构建异常: ' + JSON.stringify(geminiReq))
+  }
+  // 14b. DeepSeek 联网请求体
+  const dsReq = adapter.buildProviderRequest('https://api.deepseek.com', 'deepseek-chat', true)
+  if (
+    dsReq.provider !== 'deepseek' ||
+    dsReq.url !== 'https://api.deepseek.com/chat/completions' ||
+    !dsReq.reqBody.tools ||
+    dsReq.reqBody.tools[0].type !== 'deepseek_web_search'
+  ) {
+    throw new Error('DeepSeek 联网请求体构建异常: ' + JSON.stringify(dsReq))
+  }
+  const dsNoSearch = adapter.buildProviderRequest('https://api.deepseek.com', 'deepseek-chat', false)
+  if (dsNoSearch.reqBody.tools) {
+    throw new Error('DeepSeek 关闭联网时不应附带 tools')
+  }
+  // 14c. OpenAI 标准模型联网请求体 (/v1/responses + web_search) 及流式解析
+  const oaReq = adapter.buildProviderRequest('https://api.openai.com/v1', 'gpt-4o-mini', true)
+  if (
+    oaReq.provider !== 'openai' ||
+    oaReq.protocol !== 'openai-responses' ||
+    oaReq.url !== 'https://api.openai.com/v1/responses' ||
+    !oaReq.reqBody.tools ||
+    oaReq.reqBody.tools[0].type !== 'web_search' ||
+    !Array.isArray(oaReq.reqBody.input)
+  ) {
+    throw new Error('OpenAI Responses 联网请求体构建异常: ' + JSON.stringify(oaReq))
+  }
+  // 14d. OpenAI search-preview 模型联网请求体 (/chat/completions + web_search_options)
+  const oaPreviewReq = adapter.buildProviderRequest('https://api.openai.com/v1', 'gpt-4o-search-preview', true)
+  if (
+    oaPreviewReq.protocol !== 'chat-completions' ||
+    !oaPreviewReq.reqBody.web_search_options
+  ) {
+    throw new Error('OpenAI search-preview 联网请求体构建异常: ' + JSON.stringify(oaPreviewReq))
+  }
+
+  // 14e. 模拟 OpenAI /v1/responses SSE 流式事件（含 web_search_call 与 output_text.delta）完整闭环
+  authManager.setApiKey('sk-openai-test-9999', 'https://api.openai.com/v1', 'gpt-4o-mini')
+  adapter.apiKey = authManager.apiKey
+  adapter.baseUrl = authManager.baseUrl
+  adapter.setModel('gpt-4o-mini')
+  events.length = 0
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedUrl = String(url)
+    capturedBody = opts.body ? JSON.parse(opts.body) : null
+    const oaSse = [
+      'event: response.output_item.added',
+      'data: {"type":"response.output_item.added","item":{"type":"web_search_call","action":{"query":"今日新闻"}}}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","delta":"小胖次通过 OpenAI 联网查到啦！"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"usage":{"output_tokens":16}}}',
+      ''
+    ].join('\n')
+    return new Response(oaSse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  try {
+    await adapter.ask('查一下今日新闻', { enableSearch: true })
+  } finally {
+    globalThis.fetch = origFetch
+  }
+  if (capturedUrl !== 'https://api.openai.com/v1/responses') {
+    throw new Error('OpenAI 开启联网时未路由到 /v1/responses: ' + capturedUrl)
+  }
+  const hasOaSearchToolEvent = events.some(e => e.t === 'tool-call' && e.name === 'openai_web_search')
+  const hasOaTextEvent = events.some(e => e.t === 'assistant' && e.text.includes('OpenAI 联网查到啦'))
+  if (!hasOaSearchToolEvent || !hasOaTextEvent) {
+    throw new Error('OpenAI Responses 联网 SSE 事件解析不完整: ' + JSON.stringify(events))
+  }
+  console.log('  ✓ Gemini / DeepSeek / OpenAI 三大平台联网智能判断与流式解析全部验证通过！')
+
   try { fs.unlinkSync(tmpAuthFile) } catch (_) {}
   console.log('--- 所有测试通过！---')
   process.exit(0)
