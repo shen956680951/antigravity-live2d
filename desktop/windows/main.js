@@ -104,6 +104,11 @@ async function startEmbeddedServer() {
     }
   }
 
+  // 传入 Electron 用户可写数据目录，避免在 Windows Program Files 或 macOS .app 只读目录下无法保存 .auth.json / .history.json
+  try {
+    process.env.ANTIGRAVITY_USER_DATA = app.getPath('userData')
+  } catch (e) {}
+
   console.log('[Desktop] 启动内置 Antigravity 桌宠服务:', serverPath)
   try {
     const url = require('node:url').pathToFileURL(serverPath).href

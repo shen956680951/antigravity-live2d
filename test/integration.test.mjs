@@ -3,7 +3,18 @@
  */
 
 import { AntigravityAdapter } from '../lib/adapter.js'
-import http from 'node:http'
+import { authManager } from '../lib/auth.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// 使用隔离的临时鉴权配置文件跑测试，防止污染本地开发者的真实 .auth.json
+const tmpAuthFile = path.join(os.tmpdir(), `antigravity-test-auth-${Date.now()}.json`)
+authManager.authFilePath = tmpAuthFile
+authManager.authType = 'none'
+authManager.tokens = null
+authManager.apiKey = ''
+authManager.model = ''
 
 async function runTests() {
   console.log('--- 开始测试 AntigravityAdapter ---')
@@ -211,6 +222,73 @@ async function runTests() {
   historyManager.delete(persistSessionId)
   console.log('  ✓ 默认自动恢复上一次对话会话测试通过！')
 
+  // 12. 测试曾登录过 Google 账号时，保存 API Key 后严格走 API 模式且不触发 OAuth Token 刷新
+  console.log('测试 12: 登录过 Google 账号后切换并保存 API 模式隔离性验证...')
+  let oauthRefreshCalled = false
+  const origGetToken = authManager.getValidAccessToken.bind(authManager)
+  authManager.getValidAccessToken = async () => {
+    oauthRefreshCalled = true
+    throw new Error('不应在 API Key 模式下尝试获取或刷新 Google OAuth Token!')
+  }
+  // 模拟曾登录过 Google 账号（保留有 tokens）
+  authManager.tokens = {
+    access_token: 'ya29.fake_expired_token',
+    refresh_token: '1//fake_refresh_token',
+    expiry_date: 0,
+    email: 'test@gmail.com'
+  }
+  // 用户保存 API 配置
+  authManager.setApiKey('sk-deepseek-test-key-9999', 'https://api.deepseek.com', 'deepseek-chat')
+  adapter.apiKey = authManager.apiKey
+  adapter.baseUrl = authManager.baseUrl
+  adapter.setModel(authManager.model)
+
+  const stAfterSave = authManager.getStatus()
+  if (stAfterSave.authType !== 'apikey') {
+    throw new Error('保存 API Key 后 authType 未切为 apikey: ' + stAfterSave.authType)
+  }
+  if (!stAfterSave.isGoogleLoggedIn) {
+    throw new Error('保存 API Key 不应误清空已绑定的 Google 账号信息')
+  }
+  if (stAfterSave.model !== 'deepseek-chat' || stAfterSave.baseUrl !== 'https://api.deepseek.com') {
+    throw new Error('保存 API Key 后 baseUrl 或 model 未正确持久化')
+  }
+
+  // 拦截 fetch 验证实际发出的请求地址、Headers 与协议格式完全走 API 模式而非 Google OAuth
+  const origFetch = globalThis.fetch
+  let capturedUrl = ''
+  let capturedHeaders = null
+  let capturedBody = null
+  globalThis.fetch = async (url, opts = {}) => {
+    capturedUrl = String(url)
+    capturedHeaders = opts.headers || {}
+    capturedBody = opts.body ? JSON.parse(opts.body) : null
+    const ssePayload = 'data: {"choices":[{"delta":{"content":"小胖次收到 API 模式消息啦！"}}]}\n\ndata: [DONE]\n\n'
+    return new Response(ssePayload, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+
+  try {
+    await adapter.ask('测试 API 模式请求')
+  } finally {
+    globalThis.fetch = origFetch
+    authManager.getValidAccessToken = origGetToken
+  }
+
+  if (oauthRefreshCalled) {
+    throw new Error('API Key 模式下仍然错误触发了 Google OAuth Token 获取!')
+  }
+  if (capturedUrl !== 'https://api.deepseek.com/chat/completions') {
+    throw new Error('API Key 模式下请求 URL 错误，未走配置的 BaseURL: ' + capturedUrl)
+  }
+  if (capturedHeaders['Authorization'] !== 'Bearer sk-deepseek-test-key-9999') {
+    throw new Error('API Key 模式下 Authorization Header 错误: ' + capturedHeaders['Authorization'])
+  }
+  if (!capturedBody || capturedBody.model !== 'deepseek-chat') {
+    throw new Error('API Key 模式下请求体模型错误: ' + JSON.stringify(capturedBody))
+  }
+  console.log('  ✓ API 模式与 Google 登录模式完全隔离，保存后准确走 API 模式请求验证通过！')
+
+  try { fs.unlinkSync(tmpAuthFile) } catch (_) {}
   console.log('--- 所有测试通过！---')
   process.exit(0)
 }

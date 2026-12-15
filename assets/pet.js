@@ -4566,20 +4566,32 @@ body.dshp-pet-hidden .dshp-tab{display:flex}
           apiKeySec.style.display = 'none'
         }
 
+        // 1. 先单独更新 Google 区域内部的账号登录状态（无论当前切到哪个模式，都如实保留登录按钮显示）
         if (st.isGoogleLoggedIn) {
-          authStatusText.textContent = `✅ 当前模式：Google 账号认证 (${st.user ? st.user.email : '已登录'})`
           googleLoginInfo.textContent = `✅ Google 账号已登录：${st.user ? st.user.email : '已登录'}`
           googleLoginBtn.style.display = 'none'
           googleLogoutBtn.style.display = 'inline-block'
         } else {
-          authStatusText.textContent = isOAuthMode
-            ? (st.hasClientCredentials ? '🌐 Google 模式（凭据就绪，请点击登录）' : '⚠️ Google 模式（请先在下方填写凭据）')
-            : (st.hasApiKey ? `🔑 已生效 API Key (${st.apiKeyMasked})` : '⚪ 当前为本地待机模式')
           googleLoginInfo.textContent = st.hasClientCredentials
             ? '⚪ Google 客户端凭据已配置，可直接点击登录'
             : '⚠️ 请先在下方配置 Client ID 与 Secret'
           googleLoginBtn.style.display = 'inline-block'
           googleLogoutBtn.style.display = 'none'
+        }
+
+        // 2. 根据当前激活的 authType 准确显示顶部总状态（不再因为曾登录过 Google 而遮盖 API Key 模式！）
+        if (isKeyMode) {
+          authStatusText.textContent = st.hasApiKey
+            ? `✅ 当前模式：API Key 模式 (${st.apiKeyMasked})`
+            : '⚠️ 当前模式：API Key 模式（请填入并保存 API Key）'
+        } else if (isOAuthMode) {
+          authStatusText.textContent = st.isGoogleLoggedIn
+            ? `✅ 当前模式：Google 账号认证 (${st.user ? st.user.email : '已登录'})`
+            : (st.hasClientCredentials ? '🌐 Google 模式（凭据就绪，请点击登录）' : '⚠️ Google 模式（请先在下方填写凭据）')
+        } else {
+          authStatusText.textContent = st.hasApiKey
+            ? `🔑 已生效 API Key (${st.apiKeyMasked})`
+            : (st.isGoogleLoggedIn ? `✅ Google 账号已登录 (${st.user ? st.user.email : '已登录'})` : '⚪ 当前为本地待机模式')
         }
 
         if (st.apiKeyRaw) {
@@ -4590,10 +4602,14 @@ body.dshp-pet-hidden .dshp-tab{display:flex}
             if (cachedKey && !keyInput.value) keyInput.value = cachedKey
           } catch (e) {}
         }
-        if (st.baseUrl) baseInput.value = st.baseUrl
-        fetch('/api/stats').then(r => r.json()).then(s => {
-          if (s && s.model && !modelInput.value) modelInput.value = s.model
-        }).catch(() => {})
+        if (st.baseUrl !== undefined) baseInput.value = st.baseUrl
+        if (st.model) {
+          modelInput.value = st.model
+        } else {
+          fetch('/api/stats').then(r => r.json()).then(s => {
+            if (s && s.model && !modelInput.value) modelInput.value = s.model
+          }).catch(() => {})
+        }
         if (st.clientIdRaw) clientIdIn.value = st.clientIdRaw
         if (st.clientSecretRaw) clientSecretIn.value = st.clientSecretRaw
         if (st.redirectUri) redirectUriIn.value = st.redirectUri
@@ -4661,30 +4677,6 @@ body.dshp-pet-hidden .dshp-tab{display:flex}
         hudFetch(true)
       } catch (err) {
         ui.bubble.show('退出登录出错：' + err.message, { name: '小胖次', ttl: 2200 })
-      }
-    })
-
-    saveKeyBtn.addEventListener('click', async () => {
-      const key = keyInput.value.trim()
-      const bUrl = baseInput.value.trim()
-      if (!key) {
-        ui.bubble.show('请输入 API Key 哦~', { name: '小胖次', ttl: 2000 })
-        keyInput.focus()
-        return
-      }
-      try {
-        await fetch('/api/auth/apikey', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ apiKey: key, baseUrl: bUrl })
-        })
-        try { localStorage.setItem('dsh_pet_apikey', key) } catch (e) {}
-        keyInput.value = key
-        ui.bubble.show('API Key 配置成功并已生效！已切换为 API Key 模式~', { name: '小胖次', ttl: 2500 })
-        refreshAuthUI()
-        hudFetch(true)
-      } catch (err) {
-        ui.bubble.show('保存 API Key 失败：' + err.message, { name: '小胖次', ttl: 2200 })
       }
     })
 
